@@ -42,7 +42,7 @@ def _page_avec_avertissement(page: bytes, message: str | None) -> bytes:
     """Ajoute le bandeau d'avertissement en tête de page, s'il y en a un."""
     if not message:
         return page
-    bandeau = f'<body>\n  <div class="bandeau-fictif" role="alert">⚠️ {message}</div>'
+    bandeau = f'<body>\n  <div id="bandeau" class="bandeau-fictif" role="alert">⚠️ {message}</div>'
     return page.replace(b"<body>", bandeau.encode("utf-8"), 1)
 
 
@@ -67,7 +67,10 @@ def make_handler(provider):
 
             if path == "/api/snapshot":
                 snap = provider.read()
-                body = json.dumps(snap.to_dict()).encode("utf-8")
+                # L'avertissement suit chaque relevé : un onglet resté ouvert peut
+                # survivre à un redémarrage du serveur avec une autre source.
+                donnees = {**snap.to_dict(), "warning": provider.warning}
+                body = json.dumps(donnees).encode("utf-8")
                 return self._send(200, body, "application/json; charset=utf-8")
 
             if path in _STATIC:

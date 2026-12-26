@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import sys
 import threading
@@ -150,12 +151,12 @@ class TestAvertissementDonneesFictives(unittest.TestCase):
             main(list(args))
         return out.getvalue(), err.getvalue()
 
-    def _page(self, provider):
+    def _page(self, provider, chemin=""):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(provider))
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
-        url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/{chemin}"
         with urllib.request.urlopen(url) as reponse:
             return reponse.read().decode("utf-8")
 
@@ -180,6 +181,18 @@ class TestAvertissementDonneesFictives(unittest.TestCase):
             warning = None
 
         self.assertNotIn("Données fictives", self._page(Reel()))
+
+
+    def test_chaque_releve_porte_l_avertissement(self):
+        """Un onglet ouvert avant un redémarrage n'a que les relevés pour le savoir."""
+        class Reel(SimulatedProvider):
+            name = "hwmon"
+            warning = None
+
+        for provider, attendu in ((SimulatedProvider(), SimulatedProvider.warning), (Reel(), None)):
+            releve = json.loads(self._page(provider, "api/snapshot"))
+            self.assertIn("warning", releve)
+            self.assertEqual(releve["warning"], attendu)
 
 
 class TestWmiEntreFils(unittest.TestCase):
