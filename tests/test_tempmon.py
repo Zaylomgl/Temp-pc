@@ -18,6 +18,7 @@ from tempmon.sensors.hwmon import HwmonProvider, _classify, _parse_chip  # noqa:
 from tempmon.sensors.psutil_provider import PsutilProvider  # noqa: E402
 from tempmon.sensors.registry import build_provider  # noqa: E402
 from tempmon.server import make_handler  # noqa: E402
+from tempmon.sensors import windows_wmi  # noqa: E402
 from tempmon.sensors.simulated import SimulatedProvider  # noqa: E402
 from tempmon.sensors.windows_wmi import (  # noqa: E402
     WindowsWmiProvider,
@@ -179,6 +180,52 @@ class TestAvertissementDonneesFictives(unittest.TestCase):
             warning = None
 
         self.assertNotIn("Données fictives", self._page(Reel()))
+
+
+class TestWmiEntreFils(unittest.TestCase):
+    """Un objet COM ne doit pas servir dans un autre fil que celui qui l'a créé."""
+
+    def test_lecture_dans_un_autre_fil(self):
+        initialises = set()
+
+        class Connexion:
+            def __init__(self):
+                self.fil = threading.get_ident()
+
+            def MSAcpi_ThermalZoneTemperature(self):
+                if threading.get_ident() != self.fil:
+                    raise RuntimeError("objet COM utilisé depuis un autre fil")
+                return [mock.Mock(InstanceName="TZ0", CurrentTemperature=2931.5)]
+
+        def connecter(namespace):
+            if threading.current_thread() is not threading.main_thread():
+                if threading.get_ident() not in initialises:
+                    raise RuntimeError("CoInitialize manquant")
+            return Connexion()
+
+        faux_com = mock.Mock()
+        faux_com.CoInitialize.side_effect = lambda: initialises.add(threading.get_ident())
+        faux_com.CoUninitialize.side_effect = lambda: initialises.discard(threading.get_ident())
+
+        with mock.patch.object(windows_wmi, "wmi", mock.Mock(WMI=connecter)), \
+                mock.patch.dict(sys.modules, {"pythoncom": faux_com}):
+            provider = WindowsWmiProvider()
+            self.assertTrue(provider.available())  # fil principal, comme au démarrage
+            resultats = []
+
+            def lire():
+                try:
+                    resultats.append(provider.read())
+                except Exception as erreur:
+                    resultats.append(erreur)
+
+            fil = threading.Thread(target=lire)
+            fil.start()
+            fil.join()
+
+        self.assertIsInstance(resultats[0], Snapshot, resultats[0])
+        self.assertAlmostEqual(resultats[0].groups[0].readings[0].celsius, 20.0, places=2)
+        self.assertEqual(initialises, set())
 
 
 if __name__ == "__main__":

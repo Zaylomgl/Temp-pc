@@ -40,34 +40,49 @@ def _classify(name: str) -> str:
 class WindowsWmiProvider(SensorProvider):
     name = "windows_wmi"
 
-    def __init__(self) -> None:
-        self._connection = None
+    def _lire_zones(self) -> list[tuple[str | None, float]]:
+        """Interroge WMI depuis le fil courant : [(nom, dixièmes de Kelvin)].
 
-    def _connect(self):
-        if self._connection is None and wmi is not None:
-            self._connection = wmi.WMI(namespace="root\\WMI")
-        return self._connection
+        Un objet COM ne doit pas passer d'un fil à l'autre, et le serveur web
+        lit les capteurs dans un fil différent à chaque requête : on initialise
+        COM, on se connecte puis on libère à chaque lecture. Voir
+        http://timgolden.me.uk/python/wmi/tutorial.html (CoInitialize).
+        """
+        try:  # fourni par pywin32, présent partout où wmi fonctionne.
+            import pythoncom  # type: ignore
+        except ImportError:  # pragma: no cover - dépend de l'environnement
+            pythoncom = None
+
+        if pythoncom:
+            pythoncom.CoInitialize()
+        try:
+            conn = wmi.WMI(namespace="root\\WMI")
+            zones = [
+                (getattr(zone, "InstanceName", None), zone.CurrentTemperature)
+                for zone in conn.MSAcpi_ThermalZoneTemperature()
+            ]
+            del conn  # libérer l'objet COM avant CoUninitialize
+            return zones
+        finally:
+            if pythoncom:
+                pythoncom.CoUninitialize()
 
     def available(self) -> bool:
         if wmi is None:
             return False
         try:
-            conn = self._connect()
-            zones = conn.MSAcpi_ThermalZoneTemperature()
-            return bool(zones)
+            return bool(self._lire_zones())
         except Exception:
             return False
 
     def read(self) -> Snapshot:
         groups: list[SensorGroup] = []
-        conn = self._connect()
-        zones = conn.MSAcpi_ThermalZoneTemperature()
         kind = "board"
         default_warn, default_crit = thresholds_for(kind)
         readings: list[Reading] = []
-        for i, zone in enumerate(zones):
-            label = getattr(zone, "InstanceName", None) or f"TZ{i}"
-            celsius = _kelvin_tenths_to_celsius(zone.CurrentTemperature)
+        for i, (instance, dixiemes) in enumerate(self._lire_zones()):
+            label = instance or f"TZ{i}"
+            celsius = _kelvin_tenths_to_celsius(dixiemes)
             readings.append(
                 Reading(
                     label=label,
