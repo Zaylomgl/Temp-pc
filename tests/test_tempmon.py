@@ -1,14 +1,23 @@
 """Tests unitaires de tempmon (stdlib unittest, aucune dépendance)."""
 
+import contextlib
+import io
 import os
 import sys
+import threading
 import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tempmon.cli import main  # noqa: E402
 from tempmon.model import Reading, SensorGroup, Snapshot, Status  # noqa: E402
-from tempmon.sensors.hwmon import _classify, _parse_chip  # noqa: E402
+from tempmon.sensors.hwmon import HwmonProvider, _classify, _parse_chip  # noqa: E402
+from tempmon.sensors.psutil_provider import PsutilProvider  # noqa: E402
 from tempmon.sensors.registry import build_provider  # noqa: E402
+from tempmon.server import make_handler  # noqa: E402
 from tempmon.sensors.simulated import SimulatedProvider  # noqa: E402
 from tempmon.sensors.windows_wmi import (  # noqa: E402
     WindowsWmiProvider,
@@ -118,6 +127,58 @@ class TestRegistry(unittest.TestCase):
     def test_autodetect_returns_available(self):
         p = build_provider()
         self.assertTrue(p.available())
+
+
+class TestAvertissementDonneesFictives(unittest.TestCase):
+    """Des températures inventées ne doivent jamais passer pour des mesures."""
+
+    MESSAGE = "Données fictives : aucun capteur trouvé"
+
+    def _sans_capteur(self):
+        absents = [
+            mock.patch.object(cls, "available", return_value=False)
+            for cls in (HwmonProvider, PsutilProvider, WindowsWmiProvider)
+        ]
+        for patch in absents:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def _cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            main(list(args))
+        return out.getvalue(), err.getvalue()
+
+    def _page(self, provider):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(provider))
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        with urllib.request.urlopen(url) as reponse:
+            return reponse.read().decode("utf-8")
+
+    def test_cli_avertit_sans_capteur(self):
+        self._sans_capteur()
+        _, err = self._cli("--once")
+        self.assertIn(self.MESSAGE, err)
+
+    def test_page_web_affiche_le_bandeau_sans_capteur(self):
+        self._sans_capteur()
+        page = self._page(build_provider())
+        self.assertIn('role="alert"', page)
+        self.assertIn(self.MESSAGE, page)
+
+    def test_simulation_demandee(self):
+        _, err = self._cli("--once", "--source", "simulated")
+        self.assertIn("Données fictives : simulation demandée", err)
+
+    def test_pas_de_bandeau_avec_un_vrai_capteur(self):
+        class Reel(SimulatedProvider):
+            name = "hwmon"
+            warning = None
+
+        self.assertNotIn("Données fictives", self._page(Reel()))
 
 
 if __name__ == "__main__":

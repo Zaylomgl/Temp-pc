@@ -39,5 +39,7 @@ def build_provider(force: str | None = None) -> SensorProvider:
     for key in ("hwmon", "psutil", "windows_wmi", "simulated"):
         provider = candidates[key]
         if provider.available():
+            if key == "simulated":
+                provider.warning = "Données fictives : aucun capteur trouvé"
             return provider
     return candidates["simulated"]  # ne devrait jamais arriver

@@ -41,6 +41,7 @@ _LAYOUT = [
 
 class SimulatedProvider(SensorProvider):
     name = "simulated"
+    warning = "Données fictives : simulation demandée, aucune température mesurée"
 
     def __init__(self, seed: int | None = None):
         self._rng = random.Random(seed)

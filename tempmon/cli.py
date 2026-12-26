@@ -28,6 +28,11 @@ def _print_snapshot(snapshot, use_color: bool) -> None:
         print(f"{color}{line}{reset}")
 
 
+def _avertir(provider) -> None:
+    if provider.warning:
+        print(f"!!! ATTENTION — {provider.warning} !!!", file=sys.stderr, flush=True)
+
+
 def summarize_group(group):
     hot = group.hottest
     if hot and hot.celsius is not None:
@@ -77,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             while True:
                 snapshot = provider.read()
-                print("\033[2J\033[H", end="")  # efface l'écran
+                print("\033[2J\033[H", end="", flush=True)  # efface l'écran
+                _avertir(provider)
                 print(f"tempmon — source: {provider.name} — "
                       f"état global: {snapshot.overall_status.value}\n")
                 _print_snapshot(snapshot, use_color)
@@ -87,6 +93,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Défaut / --once : un seul relevé.
     snapshot = provider.read()
+    _avertir(provider)
     print(f"Source: {provider.name} — état global: {snapshot.overall_status.value}\n")
     _print_snapshot(snapshot, use_color)
     return 0
