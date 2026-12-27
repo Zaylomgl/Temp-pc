@@ -1,14 +1,25 @@
 """Tests unitaires de tempmon (stdlib unittest, aucune dépendance)."""
 
+import contextlib
+import io
+import json
 import os
 import sys
+import threading
 import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tempmon.cli import main  # noqa: E402
 from tempmon.model import Reading, SensorGroup, Snapshot, Status  # noqa: E402
-from tempmon.sensors.hwmon import _classify, _parse_chip  # noqa: E402
+from tempmon.sensors.hwmon import HwmonProvider, _classify, _parse_chip  # noqa: E402
+from tempmon.sensors.psutil_provider import PsutilProvider  # noqa: E402
 from tempmon.sensors.registry import build_provider  # noqa: E402
+from tempmon.server import make_handler  # noqa: E402
+from tempmon.sensors import windows_wmi  # noqa: E402
 from tempmon.sensors.simulated import SimulatedProvider  # noqa: E402
 from tempmon.sensors.windows_wmi import (  # noqa: E402
     WindowsWmiProvider,
@@ -118,6 +129,116 @@ class TestRegistry(unittest.TestCase):
     def test_autodetect_returns_available(self):
         p = build_provider()
         self.assertTrue(p.available())
+
+
+class TestAvertissementDonneesFictives(unittest.TestCase):
+    """Des températures inventées ne doivent jamais passer pour des mesures."""
+
+    MESSAGE = "Données fictives : aucun capteur trouvé"
+
+    def _sans_capteur(self):
+        absents = [
+            mock.patch.object(cls, "available", return_value=False)
+            for cls in (HwmonProvider, PsutilProvider, WindowsWmiProvider)
+        ]
+        for patch in absents:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def _cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            main(list(args))
+        return out.getvalue(), err.getvalue()
+
+    def _page(self, provider, chemin=""):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(provider))
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/{chemin}"
+        with urllib.request.urlopen(url) as reponse:
+            return reponse.read().decode("utf-8")
+
+    def test_cli_avertit_sans_capteur(self):
+        self._sans_capteur()
+        _, err = self._cli("--once")
+        self.assertIn(self.MESSAGE, err)
+
+    def test_page_web_affiche_le_bandeau_sans_capteur(self):
+        self._sans_capteur()
+        page = self._page(build_provider())
+        self.assertIn('role="alert"', page)
+        self.assertIn(self.MESSAGE, page)
+
+    def test_simulation_demandee(self):
+        _, err = self._cli("--once", "--source", "simulated")
+        self.assertIn("Données fictives : simulation demandée", err)
+
+    def test_pas_de_bandeau_avec_un_vrai_capteur(self):
+        class Reel(SimulatedProvider):
+            name = "hwmon"
+            warning = None
+
+        self.assertNotIn("Données fictives", self._page(Reel()))
+
+
+    def test_chaque_releve_porte_l_avertissement(self):
+        """Un onglet ouvert avant un redémarrage n'a que les relevés pour le savoir."""
+        class Reel(SimulatedProvider):
+            name = "hwmon"
+            warning = None
+
+        for provider, attendu in ((SimulatedProvider(), SimulatedProvider.warning), (Reel(), None)):
+            releve = json.loads(self._page(provider, "api/snapshot"))
+            self.assertIn("warning", releve)
+            self.assertEqual(releve["warning"], attendu)
+
+
+class TestWmiEntreFils(unittest.TestCase):
+    """Un objet COM ne doit pas servir dans un autre fil que celui qui l'a créé."""
+
+    def test_lecture_dans_un_autre_fil(self):
+        initialises = set()
+
+        class Connexion:
+            def __init__(self):
+                self.fil = threading.get_ident()
+
+            def MSAcpi_ThermalZoneTemperature(self):
+                if threading.get_ident() != self.fil:
+                    raise RuntimeError("objet COM utilisé depuis un autre fil")
+                return [mock.Mock(InstanceName="TZ0", CurrentTemperature=2931.5)]
+
+        def connecter(namespace):
+            if threading.current_thread() is not threading.main_thread():
+                if threading.get_ident() not in initialises:
+                    raise RuntimeError("CoInitialize manquant")
+            return Connexion()
+
+        faux_com = mock.Mock()
+        faux_com.CoInitialize.side_effect = lambda: initialises.add(threading.get_ident())
+        faux_com.CoUninitialize.side_effect = lambda: initialises.discard(threading.get_ident())
+
+        with mock.patch.object(windows_wmi, "wmi", mock.Mock(WMI=connecter)), \
+                mock.patch.dict(sys.modules, {"pythoncom": faux_com}):
+            provider = WindowsWmiProvider()
+            self.assertTrue(provider.available())  # fil principal, comme au démarrage
+            resultats = []
+
+            def lire():
+                try:
+                    resultats.append(provider.read())
+                except Exception as erreur:
+                    resultats.append(erreur)
+
+            fil = threading.Thread(target=lire)
+            fil.start()
+            fil.join()
+
+        self.assertIsInstance(resultats[0], Snapshot, resultats[0])
+        self.assertAlmostEqual(resultats[0].groups[0].readings[0].celsius, 20.0, places=2)
+        self.assertEqual(initialises, set())
 
 
 if __name__ == "__main__":

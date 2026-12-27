@@ -27,6 +27,13 @@ body {
   min-height: 100vh;
 }
 
+.bandeau-fictif {
+  position: sticky; top: 0; z-index: 10;
+  padding: 16px 24px; text-align: center;
+  background: #c62828; color: #fff;
+  font-size: 1.25rem; font-weight: 800;
+}
+
 .topbar {
   display: flex; align-items: center; justify-content: space-between;
   flex-wrap: wrap; gap: 12px;

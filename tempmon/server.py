@@ -38,6 +38,14 @@ _STATIC = {
 }
 
 
+def _page_avec_avertissement(page: bytes, message: str | None) -> bytes:
+    """Ajoute le bandeau d'avertissement en tête de page, s'il y en a un."""
+    if not message:
+        return page
+    bandeau = f'<body>\n  <div id="bandeau" class="bandeau-fictif" role="alert">⚠️ {message}</div>'
+    return page.replace(b"<body>", bandeau.encode("utf-8"), 1)
+
+
 def make_handler(provider):
     class Handler(BaseHTTPRequestHandler):
         server_version = "tempmon/1.0"
@@ -59,7 +67,10 @@ def make_handler(provider):
 
             if path == "/api/snapshot":
                 snap = provider.read()
-                body = json.dumps(snap.to_dict()).encode("utf-8")
+                # L'avertissement suit chaque relevé : un onglet resté ouvert peut
+                # survivre à un redémarrage du serveur avec une autre source.
+                donnees = {**snap.to_dict(), "warning": provider.warning}
+                body = json.dumps(donnees).encode("utf-8")
                 return self._send(200, body, "application/json; charset=utf-8")
 
             if path in _STATIC:
@@ -67,7 +78,10 @@ def make_handler(provider):
                 full = os.path.join(WEB_DIR, filename)
                 try:
                     with open(full, "rb") as fh:
-                        return self._send(200, fh.read(), ctype)
+                        body = fh.read()
+                    if filename == "index.html":
+                        body = _page_avec_avertissement(body, provider.warning)
+                    return self._send(200, body, ctype)
                 except OSError:
                     return self._send(404, b"Not found", "text/plain")
 
@@ -87,6 +101,8 @@ def serve(host: str, port: int, force_provider: str | None = None,
     display_host = "localhost" if host in ("0.0.0.0", "") else host
     url = f"http://{display_host}:{port}"
     print(f"tempmon : source de capteurs = {provider.name}")
+    if provider.warning:
+        print(f"!!! ATTENTION — {provider.warning} !!!", file=sys.stderr, flush=True)
     print(f"Tableau de bord : {url}")
     print("Ferme cette fenetre (ou Ctrl+C) pour arreter.")
 

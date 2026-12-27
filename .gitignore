@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+
+# Construction de l'exécutable (PyInstaller)
+build/
+dist/
+*.spec

@@ -2,7 +2,7 @@
 
 Lire d'abord `PROJECT.md`, puis `DECISIONS.md` et `PROGRESS.md`.
 
-## Fichiers de suivi du projet (convention project-kickoff)
+## Fichiers de suivi du projet (convention code-project-kickoff)
 
 Trois fichiers de suivi vivent à la racine de ce dépôt : `PROJECT.md`, `DECISIONS.md`, `PROGRESS.md`.
 Les tenir à jour automatiquement dans chaque conversation :

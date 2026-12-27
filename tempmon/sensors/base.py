@@ -13,6 +13,9 @@ class SensorProvider(abc.ABC):
     #: nom court identifiant la source (affiché dans l'UI).
     name: str = "base"
 
+    #: avertissement à montrer à l'utilisateur (données non mesurées), sinon None.
+    warning: str | None = None
+
     @abc.abstractmethod
     def available(self) -> bool:
         """True si ce fournisseur peut fonctionner sur la machine courante."""

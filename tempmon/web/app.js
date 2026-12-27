@@ -56,7 +56,26 @@ function escapeHtml(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+// Le bandeau suit la source du dernier relevé, pas celle du chargement de la page.
+function renderWarning(message) {
+  let bandeau = document.getElementById("bandeau");
+  if (!message) {
+    if (bandeau) bandeau.remove();
+    return;
+  }
+  if (!bandeau) {
+    bandeau = document.createElement("div");
+    bandeau.id = "bandeau";
+    bandeau.className = "bandeau-fictif";
+    bandeau.setAttribute("role", "alert");
+    document.body.prepend(bandeau);
+  }
+  const texte = "⚠️ " + message;
+  if (bandeau.textContent !== texte) bandeau.textContent = texte;
+}
+
 function render(snap) {
+  renderWarning(snap.warning);
   const src = document.getElementById("source");
   const overall = document.getElementById("overall");
   const updated = document.getElementById("updated");
